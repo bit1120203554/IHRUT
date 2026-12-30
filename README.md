@@ -26,8 +26,8 @@
   <a href="https://arxiv.org/abs/2506.21880">
     <img src="https://img.shields.io/badge/arXiv-2506.21880-b31b1b?style=flat-square&logo=arxiv&logoColor=white" alt="arXiv">
   </a>
-  <a href="#public-datasets--pretrained-models">
-    <img src="https://img.shields.io/badge/Datasets%20%26%20Weights-Publicly%20Released-2ea44f?style=flat-square&logo=databricks&logoColor=white" alt="Datasets Released">
+  <a href="https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset">
+    <img src="https://img.shields.io/badge/Hugging%20Face-Full%20Dataset%20%2823%20GB%29-ffd21e?style=flat-square&logo=huggingface&logoColor=black" alt="Hugging Face Dataset">
   </a>
   <a href="https://github.com/bit1120203554/IHRUT/issues">
     <img src="https://img.shields.io/badge/Reproduction%20%26%20Discussion-Welcome-ff8c00?style=flat-square&logo=github&logoColor=white" alt="Discussion Welcome">
@@ -62,7 +62,7 @@
 - [x] **Source Code**: Full degradation model, calibration pipeline, IHRUT-5/7 & all Table 2 comparison architectures, and unified CLI (`main.py {demo,eval,train,calibrate,complexity,eval-traditional}`)
 - [x] **Calibration Parameters**: Bundled LASIS physical parameters ([`ZZ_1733764060.pkl`](results/calibration/ZZ_1733764060.pkl)) and sensor specification ([`info.json`](datasets/my_dataset2/info.json))
 - [x] **Pretrained Weights & Logs**: Bundled **IHRUT-5** and **IHRUT-7** checkpoints (epoch 300) together with original training & evaluation logs
-- [ ] **Full Benchmark Datasets**: Prepared as verified lossless archives (`hsod-test1`, `Houston`, `cali`, `hsod-train`, `calibration`, plus extra `chikusei`/`qiao`, baseline checkpoints, and traditional outputs); upload links will be posted in [Datasets & Weights](#public-datasets--pretrained-models) once mirror upload finishes
+- [x] **Full Benchmark Datasets**: Publicly released on [Hugging Face](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset) as 10 verified lossless archives (`48.31 GB` raw → `23.02 GB` compressed, with `SHA256SUMS.txt` and `MANIFEST.json`)
 
 ---
 
@@ -151,20 +151,33 @@ All datasets and pretrained checkpoints are publicly available to ensure complet
 
 ### Full Open Dataset Release
 
-> [!NOTE]
-> The prepared dataset archives (with SHA-256 checksums) are packaged for external hosting because they exceed GitHub's single-file and repository size limits. Download links below will be populated as soon as the upload completes.
+> [!TIP]
+> All 10 lossless archives (**834 files**, **48.31 GB raw → 23.02 GB compressed**, every TIFF verified pixel-for-pixel) are publicly hosted on **[Hugging Face (`ysl2578548450/IHRUT-dataset`)](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset)** with [`MANIFEST.json`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/MANIFEST.json) and [`SHA256SUMS.txt`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/SHA256SUMS.txt).
 
-| Dataset Split | Contents & Format | Purpose | Download |
-| --- | --- | --- | --- |
-| **HSOD-BIT Test (`hsod-test1`)** | 6 scenes (`256 × 2048 × 70` `.tiff` + paired simulated `.raw` interferograms) | Reproduce Table 2 (HSOD-BIT) | Uploading (link coming soon) |
-| **Houston Test (`Houston`)** | 1 cross-domain scene (`256 × 2048 × 70` `.tiff` + paired `.raw` interferogram) | Reproduce Table 2 (Houston) | Uploading (link coming soon) |
-| **Real LASIS Test (`cali`)** | Real LASIS interferograms (`120 × 2048 × 256` `.fred`) + reference HSIs (`DN1000`, `DN2000`, `DN3000`, and full DN series) | Reproduce Table 2 (Real Calibration) | Uploading (link coming soon) |
-| **HSOD-BIT Train (`hsod-train`)** | 276 prepared patches (`256 × 256 × 70` `.tiff` in `hsod-train-hsi.zip`; optional paired `.raw` interferograms in `hsod-train-intf.zip`) | Train from scratch (`--paired` uses `.raw`) | Uploading (link coming soon) |
-| **Raw LASIS Calibration (`calibration`)** | Absolute & relative radiometric calibration series (`G1`–`G5`, `DARK`–`DN3500`, 115 files) | Re-estimate physical degradation parameters from scratch (`main.py calibrate`) | Uploading (link coming soon) |
-| **Extra Test: Chikusei (`chikusei`)** | 9 paired scenes (`Chikusei-{0..8}-0.tiff` + `.raw`, not in Table 2; raw values exceed `4095`) | Optional extended evaluation | Uploading (link coming soon) |
-| **Extra Test: Qiao (`qiao`)** | 8 real LASIS `.raw` captures + traditional decoded `.tiff` previews (no GT) | Optional real-world qualitative tests | Uploading (link coming soon) |
-| **Baseline & Ablation Checkpoints** | Table 2 comparison models (DRUNet, Restormer, SCUNet, SST, SERT, GAP-Net, PADUT-3/5, RDLUF-3, MAUN-3/5/6/7) + Table 3/4 ablation runs (25 dirs) | Optional full reproduction archive | Uploading (link coming soon) |
-| **Traditional Outputs** | Traditional baseline reconstructions for `hsod-test1`, `Houston`, and `cali` | Reproduce Table 2 (Traditional) via `main.py eval-traditional` | Uploading (link coming soon) |
+| Dataset Split | Contents & Format | Size | Purpose | Download |
+| --- | --- | ---: | --- | --- |
+| **HSOD-BIT Test (`hsod-test1`)** | 6 scenes (`256 × 2048 × 70` `.tiff` + paired simulated `.raw` interferograms) | 1.54 GB | Reproduce Table 2 (HSOD-BIT) | [`hsod-test1.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/hsod-test1.zip) |
+| **Houston Test (`Houston`)** | 1 cross-domain scene (`256 × 2048 × 70` `.tiff` + paired `.raw` interferogram) | 0.27 GB | Reproduce Table 2 (Houston) | [`Houston.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/Houston.zip) |
+| **Real LASIS Test (`cali`)** | Real LASIS interferograms (`120 × 2048 × 256` `.fred`) + reference HSIs (`DN1000`, `DN2000`, `DN3000`, and full DN series) | 0.51 GB | Reproduce Table 2 (Real Calibration) | [`cali.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/cali.zip) |
+| **HSOD-BIT Train HSI (`hsod-train-hsi`)** | 276 prepared HSI patches (`256 × 256 × 70` `.tiff`) | 1.79 GB | Train from scratch (online simulation) | [`hsod-train-hsi.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/hsod-train-hsi.zip) |
+| **HSOD-BIT Train Intf (`hsod-train-intf`)** | 276 paired precomputed `.raw` interferograms | 6.65 GB | Optional (`--paired` training) | [`hsod-train-intf.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/hsod-train-intf.zip) |
+| **Raw LASIS Calibration (`calibration`)** | Absolute & relative radiometric calibration series (`G1`–`G5`, `DARK`–`DN3500`, 115 files) | 5.83 GB | Re-estimate physical degradation parameters (`main.py calibrate`) | [`calibration.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/calibration.zip) |
+| **Extra Test: Chikusei (`chikusei`)** | 9 paired scenes (`Chikusei-{0..8}-0.tiff` + `.raw`, not in Table 2; raw values exceed `4095`) | 2.30 GB | Optional extended evaluation | [`chikusei.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/chikusei.zip) |
+| **Extra Test: Qiao (`qiao`)** | 8 real LASIS `.raw` captures + traditional decoded `.tiff` previews (no GT) | 1.73 GB | Optional real-world qualitative tests | [`qiao.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/qiao.zip) |
+| **Baseline & Ablation Checkpoints** | Table 2 comparison models (DRUNet, Restormer, SCUNet, SST, SERT, GAP-Net, PADUT-3/5, RDLUF-3, MAUN-3/5/6/7) + Table 3/4 ablation runs (25 dirs) | 1.81 GB | Optional full reproduction archive | [`baselines_checkpoints.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/baselines_checkpoints.zip) |
+| **Traditional Outputs** | Traditional baseline reconstructions for `hsod-test1`, `Houston`, and `cali` | 0.58 GB | Reproduce Table 2 (Traditional) via `main.py eval-traditional` | [`traditional_outputs.zip`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset/resolve/main/traditional_outputs.zip) |
+
+Download with the Hugging Face CLI and extract directly into the cloned `IHRUT/` root (archives already contain `datasets/...` and `results/...` relative paths):
+
+```bash
+pip install -U huggingface_hub
+hf download ysl2578548450/IHRUT-dataset hsod-test1.zip Houston.zip cali.zip SHA256SUMS.txt \
+  --repo-type dataset --local-dir ./downloads
+cd downloads && sha256sum -c --ignore-missing SHA256SUMS.txt && cd ..
+unzip downloads/hsod-test1.zip -d .
+unzip downloads/Houston.zip -d .
+unzip downloads/cali.zip -d .
+```
 
 *Upstream source datasets*: [HSOD-BIT](https://github.com/anonymous0519/HSOD-BIT) &middot; [2013 IEEE GRSS Data Fusion Contest (Houston)](https://www.grss-ieee.org/community/technical-committees/2013-ieee-grss-data-fusion-contest/).
 

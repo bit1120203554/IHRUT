@@ -9,7 +9,7 @@ The Git repository directly bundles:
 - Fitted physical degradation parameters ([`results/calibration/ZZ_1733764060.pkl`](../results/calibration/ZZ_1733764060.pkl))
 - Pretrained **IHRUT-5** and **IHRUT-7** checkpoints and original training/evaluation logs under [`results/checkpoints/`](../results/checkpoints/)
 
-Because the full hyperspectral and interferometric datasets exceed GitHub's single-file and repository size limits, the prepared datasets are distributed separately via external dataset storage (see the download table in [`README.md`](../README.md#public-datasets--pretrained-models)).
+Because the full hyperspectral and interferometric datasets exceed GitHub's single-file and repository size limits, all 10 lossless archives (with `MANIFEST.json` and `SHA256SUMS.txt`) are publicly hosted on Hugging Face at [`ysl2578548450/IHRUT-dataset`](https://huggingface.co/datasets/ysl2578548450/IHRUT-dataset) (see the download table in [`README.md`](../README.md#public-datasets--pretrained-models)). All `.tiff` cubes in those archives were losslessly re-encoded as `uint16`/`int16` + `zlib` and verified pixel-for-pixel (`np.array_equal`).
 
 | Dataset Split | Role | Exact Files Required | Source |
 | --- | --- | --- | --- |
