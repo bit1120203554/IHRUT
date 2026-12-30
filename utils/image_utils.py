@@ -128,7 +128,7 @@ class Image:
             mat = {self.mat_key: data}
             hdf5storage.savemat(self.filename, mat)
         elif postfix in [ImagePostfix.TIF.value, ImagePostfix.TIFF.value]:
-            skimage.io.imsave(self.filename, data)
+            skimage.io.imsave(self.filename, data, check_contrast=False)
         else:
             data.tofile(self.filename)
 
@@ -250,7 +250,7 @@ class HSImage(Image):
         super().load()
 
     def save(self):
-        super().save(self.data)
+        super().save(self.data, np.uint16)
 
     # 自动插值到相应波段
     def visualize_RGB(self, vis=True, save_path=None, rate=1):

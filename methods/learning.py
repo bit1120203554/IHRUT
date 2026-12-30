@@ -26,6 +26,7 @@ class ISRSet(utils.ImgSet):
         patch_size=None,
         max_W=None,
         gain=1,
+        random_offset=False,
     ):  # max_W: 在线仿真时，W_offset的最大值
         super(ISRSet, self).__init__(
             name, src_paths, label_paths, src_template, label_template, patch_size
@@ -33,6 +34,7 @@ class ISRSet(utils.ImgSet):
         self.online_simulation = online_simulation
         self.deg_model = deg_model
         self.gain = gain
+        self.random_offset = random_offset
         self.max_W = max_W
         if self.max_W is None:
             self.max_W = self.deg_model.W
@@ -73,31 +75,31 @@ class ISRSet(utils.ImgSet):
         else:
             src_img = self.src_template.template_load(src_path)
 
-        src_img.data, label_img.data, self.patch_size, self.offset = utils.random_patch(
+        src_img.data, label_img.data, patch_size, offset = utils.random_patch(
             src_img.data[..., : self.max_W],
             label_img.data[..., : self.max_W],
             self.patch_size,
         )
-        patch_W = self.patch_size[1]
+        patch_W = patch_size[1]
+        W_offset = offset[1]
         if self.online_simulation:
-            W = min(self.max_W, src_img.data.shape[-1])
-            if W > patch_W:
-                self.offset[1] = np.random.randint(0, max(0, W - patch_W))
-            else:
-                self.offset[1] = 0
+            if self.random_offset:
+                max_offset = min(self.max_W, self.deg_model.W) - patch_W
+                W_offset = np.random.randint(0, max_offset + 1)
             src_img.data = self.deg_model.simulation(
                 label_img.data,
                 label_img.channels,
                 self.gain,
-                self.offset[1],
+                W_offset,
             )
         else:
             _, src_text, _ = utils.cut_path(src_path)
             src_name = src_text.split("+")
             if len(src_name) > 1:
-                self.offset[1] = eval(src_name[1])
+                W_offset += int(src_name[1])
 
-        W_offset = self.offset[1]
+        if W_offset < 0 or W_offset + patch_W > self.deg_model.W:
+            raise ValueError(f"{src_path} falls outside the calibrated sensor width.")
 
         return (
             src_img.to_tensor().to(torch.float32),
@@ -125,7 +127,7 @@ class ISRSet(utils.ImgSet):
             label=args[1],
             src_path=args[2],
             label_path=args[3],
-            center=args[4],
+            center=args[4][0].item(),
             bands=args[5],
             specs=args[6],
             sample=args[7],
@@ -147,6 +149,7 @@ def generate_loader(
     dataset: MyDataset2,
     set_name,
     gains=None,
+    scene_names=None,
 ):
     if gains is None:
         gains = dataset.gain_code.keys()
@@ -160,30 +163,43 @@ def generate_loader(
     if cropped:
         intf_template.W = config.patch_size[1]
 
-    hsi_set = dataset.paths[subset]["HSI"][set_name]
+    hsi_set = dataset.paths.get(subset, {}).get("HSI", {}).get(set_name, {})
+    hsi_path = os.path.join(dataset.root, subset, "HSI", set_name)
+    if not hsi_set:
+        raise FileNotFoundError(f"No prepared HSI samples found in {hsi_path}.")
+    if scene_names is None:
+        scene_names = sorted(hsi_set)
+    missing_scenes = sorted(set(scene_names) - hsi_set.keys())
+    if missing_scenes:
+        raise FileNotFoundError(f"Missing HSI scenes in {hsi_path}: {', '.join(missing_scenes)}")
+
     train_list = [[], []]
     val_list = [[], []]
     for gain in gains:
-        cut = np.floor(len(hsi_set.keys()) * config.trainset_rate)
+        cut = int(len(scene_names) * config.trainset_rate)
         if not train:  # 测试模式训练集比率为0
             cut = 0
+        elif not 0 < cut < len(scene_names):
+            raise ValueError(f"Training needs nonempty train and validation splits in {hsi_path}.")
         gc = dataset.gain_code[gain]
-        i = 0
-        for origin in hsi_set.keys():
+        for i, origin in enumerate(scene_names):
             label = hsi_set[origin]
             if online_simulation:
                 src = None
             else:
-                intf_set = dataset.paths[subset]["intf"][set_name]
-                src = intf_set[degradation_model.mode][gc][origin]
+                try:
+                    src = dataset.paths[subset]["intf"][set_name][degradation_model.mode][gc][origin]
+                except KeyError:
+                    intf_path = os.path.join(dataset.root, subset, "intf", set_name)
+                    raise FileNotFoundError(
+                        f"No interferogram for {origin} ({degradation_model.mode}, {gc}) in {intf_path}."
+                    ) from None
             if i < cut:
                 train_list[0].append(src)
                 train_list[1].append(label)
             else:  # 测试或者验证的时候不切patch
                 val_list[0].append(src)
                 val_list[1].append(label)
-            i += 1
-        pass
 
     train_set = ISRSet(
         name=set_name,
@@ -196,6 +212,7 @@ def generate_loader(
         patch_size=config.patch_size,
         max_W=dataset.max_W,
         gain=gain,
+        random_offset=True,
     )
     val_set = ISRSet(
         name=set_name,
@@ -267,16 +284,6 @@ class IHRFramework(utils.Framework):
             )
         elif type == "PADUT":
             return models.PADUT_intf(
-                len(self.intf_template.channels),
-                # len(utils.LASISIntfImage.OPDs2bands(self.intf_template.channels)[0]),
-                len(self.spec_template.channels),
-                func_0,
-                func_A,
-                func_A_inv,
-                nums_stages=self.config.num_stages,
-            )
-        elif type == "DAUHST":
-            return models.DAUHST(
                 len(self.intf_template.channels),
                 # len(utils.LASISIntfImage.OPDs2bands(self.intf_template.channels)[0]),
                 len(self.spec_template.channels),
@@ -431,13 +438,16 @@ def test(
     gains=None,
     online_simulation=False,
     save_model_out=True,
+    scene_names=None,
+    load_weights=True,
 ):
     test_set = generate_loader(
-        config, False, False, online_simulation, deg_model, dataset, set_name, gains
+        config, False, False, online_simulation, deg_model, dataset, set_name, gains,
+        scene_names=scene_names,
     )
     model = IHRFramework(config, dataset.intf_template, dataset.spec_template)
 
-    metrix = model.test(config, test_set, save_model_out)
+    metrix = model.test(config, test_set, save_model_out, load_weights=load_weights)
     return metrix
 
 

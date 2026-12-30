@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: If you use IHRUT in your research, please cite the ICCV paper below.
+title: IHRUT
+type: software
+repository-code: https://github.com/bit1120203554/IHRUT
+authors:
+  - given-names: Yuansheng
+    family-names: Li
+  - given-names: Yunhao
+    family-names: Zou
+  - given-names: Linwei
+    family-names: Chen
+  - given-names: Ying
+    family-names: Fu
+preferred-citation:
+  type: conference-paper
+  title: Physical Degradation Model-Guided Interferometric Hyperspectral Reconstruction with Unfolding Transformer
+  authors:
+    - given-names: Yuansheng
+      family-names: Li
+    - given-names: Yunhao
+      family-names: Zou
+    - given-names: Linwei
+      family-names: Chen
+    - given-names: Ying
+      family-names: Fu
+  collection-title: Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)
+  year: 2025
+  month: 10
+  start: 13815
+  end: 13825
+  doi: 10.1109/ICCV51701.2025.01282
+  url: https://openaccess.thecvf.com/content/ICCV2025/html/Li_Physical_Degradation_Model-Guided_Interferometric_Hyperspectral_Reconstruction_with_Unfolding_Transformer_ICCV_2025_paper.html

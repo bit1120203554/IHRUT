@@ -1,396 +1,382 @@
-import os
-import numpy as np
-import cv2
+import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-import utils
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
 import methods
-import methods.models
+import utils
+
+
+MODEL_SPECS = {
+    "ihrut": {
+        "model_type": "IHRUT",
+        "prior_type": "4.24",
+        "default_stages": 5,
+        "valid_stages": tuple(range(3, 8)),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "inv": {
+        "model_type": "INV",
+        "prior_type": "",
+        "default_stages": 0,
+        "valid_stages": (0,),
+        "sharing": False,
+        "needs_checkpoint": False,
+    },
+    "fft": {
+        "model_type": "FFT",
+        "prior_type": "",
+        "default_stages": 0,
+        "valid_stages": (0,),
+        "sharing": False,
+        "needs_checkpoint": False,
+    },
+    "drunet": {
+        "model_type": "FFT",
+        "prior_type": "ResUNet",
+        "default_stages": 1,
+        "valid_stages": (1,),
+        "sharing": False,
+        "prior_nc": [64, 128, 256, 512],
+        "prior_nb": 4,
+        "needs_checkpoint": True,
+    },
+    "restormer": {
+        "model_type": "FFT",
+        "prior_type": "Restormer",
+        "default_stages": 1,
+        "valid_stages": (1,),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "scunet": {
+        "model_type": "FFT",
+        "prior_type": "SCUNet",
+        "default_stages": 1,
+        "valid_stages": (1,),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "sst": {
+        "model_type": "FFT",
+        "prior_type": "SST",
+        "default_stages": 1,
+        "valid_stages": (1,),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "sert": {
+        "model_type": "FFT",
+        "prior_type": "SERT",
+        "default_stages": 1,
+        "valid_stages": (1,),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "gapnet": {
+        "model_type": "GAPNet",
+        "prior_type": "",
+        "default_stages": 0,
+        "valid_stages": (0,),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "padut": {
+        "model_type": "PADUT",
+        "prior_type": "",
+        "default_stages": 5,
+        "valid_stages": (3, 5, 7),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "rdluf": {
+        "model_type": "mixs2",
+        "prior_type": "",
+        "default_stages": 3,
+        "valid_stages": (3, 5, 7),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+    "maun": {
+        "model_type": "MAUN",
+        "prior_type": "",
+        "default_stages": 7,
+        "valid_stages": (3, 4, 5, 6, 7),
+        "sharing": False,
+        "needs_checkpoint": True,
+    },
+}
+
+CHECKPOINTS = {
+    ("ihrut", 5): "ISR_IHRUT_4.24_5_hsod-train_1740034733",
+    ("ihrut", 7): "ISR_IHRUT_4.24_7_hsod-train_1740139801_hsod-train_1740363592",
+    ("drunet", 1): "ISR_FFT_ResUNet_1_hsod-train_1736827951",
+    ("restormer", 1): "ISR_FFT_Restormer_1_hsod-train_1736828046",
+    ("scunet", 1): "ISR_FFT_SCUNet_1_hsod-train_1736826913",
+    ("sst", 1): "ISR_FFT_SST_1_hsod-train_1736913233",
+    ("sert", 1): "ISR_FFT_SERT_1_hsod-train_1736777233",
+    ("gapnet", 0): "ISR_GAPNet__0_hsod-train_1736913451",
+    ("padut", 3): "ISR_PADUT__3_hsod-train_1737479649_hsod-train_1737516860",
+    ("padut", 5): "ISR_PADUT__5_hsod-train_1736827842",
+    ("rdluf", 3): "ISR_mixs2__3_hsod-train_1736925658",
+    ("maun", 3): "ISR_MAUN__3_hsod-train_1737605539",
+    ("maun", 5): "ISR_MAUN__5_hsod-train_1737113390_hsod-train_1737462413",
+    ("maun", 6): "ISR_MAUN__6_hsod-train_1737882963",
+    ("maun", 7): "ISR_MAUN__7_hsod-train_1737167242_hsod-train_1737466149_hsod-train_1737535689",
+}
+
+
+def run_demo(config, dataset, degradation, gain, load_weights=True):
+    model = methods.IHRFramework(config, dataset.intf_template, dataset.spec_template)
+    if load_weights:
+        checkpoint = Path(config.result_path) / "checkpoints" / config.model_name
+        utils.load_checkpoint(checkpoint, model.model)
+    model.model.to(model.device).eval()
+
+    with TemporaryDirectory(prefix="ihrut-demo-") as directory:
+        target = dataset.spec_template.copy()
+        target.filename = str(Path(directory) / "gradient.tiff")
+        spectral = np.linspace(0.25, 0.9, len(target.channels))[:, None, None]
+        spatial = np.linspace(0.15, 0.85, 32)
+        target.data = np.rint(
+            spectral * (spatial[:, None] + spatial[None, :]) / 2 * target.level
+        ).astype(np.uint16)
+        target.save()
+
+        samples = methods.ISRSet(
+            "demo", True, degradation, [None], [target.filename],
+            dataset.intf_template, dataset.spec_template, gain=gain,
+        )
+        batch = samples.batch(*next(iter(DataLoader(samples, batch_size=1))))
+        batch.to(model.device)
+        with torch.inference_mode():
+            output = model(batch)
+
+        if output.shape != batch.label.shape or not torch.isfinite(output).all():
+            raise RuntimeError("The demo produced an invalid reconstruction.")
+        metrics = model.eval_single(output[0], batch.label[0])
+        print(
+            f"{config.model_type} (stages={config.num_stages}) on {model.device}: "
+            f"{tuple(batch.src.shape)} -> {tuple(output.shape)}"
+        )
+        print(f"Synthetic demo PSNR {metrics['psnr']:.2f} dB, SSIM {metrics['ssim']:.4f}")
+
+
+def run_calibrate(config, dataset, mode="ZZ"):
+    degradation = methods.DegregationModel()
+    degradation.calibration(config, dataset, mode=mode)
+
+
+def run_complexity(config, dataset, degradation, gain, height, width):
+    from thop import profile
+
+    model = methods.IHRFramework(config, dataset.intf_template, dataset.spec_template)
+    model.model.to(model.device).eval()
+
+    with TemporaryDirectory(prefix="ihrut-complexity-") as directory:
+        target = dataset.spec_template.copy()
+        target.filename = str(Path(directory) / "dummy.tiff")
+        target.data = np.zeros((len(target.channels), height, width), dtype=np.uint16)
+        target.save()
+
+        samples = methods.ISRSet(
+            "complexity", True, degradation, [None], [target.filename],
+            dataset.intf_template, dataset.spec_template, gain=gain,
+        )
+        batch = samples.batch(*next(iter(DataLoader(samples, batch_size=1))))
+        batch.to(model.device)
+        batch.src = batch.src - batch.D
+
+        total_params = sum(p.numel() for p in model.model.parameters())
+        with torch.inference_mode():
+            macs, thop_params = profile(model.model, inputs=(batch.src, batch.__dict__), verbose=False)
+
+    print(
+        f"{config.model_type} (stages={config.num_stages}, input={height}x{width}): "
+        f"Params={total_params / 1e6:.2f} M (thop: {thop_params / 1e6:.2f} M), "
+        f"MACs(thop)={macs / 1e9:.2f} G"
+    )
+
+
+def run_eval_traditional(config, dataset, set_name, scene_names=None, max_w=None, device_name="auto"):
+    hsi_set = dataset.paths.get("test", {}).get("HSI", {}).get(set_name, {})
+    hsi_dir = Path(dataset.root) / "test" / "HSI" / set_name
+    if not hsi_set:
+        raise FileNotFoundError(f"No prepared HSI samples found in {hsi_dir}.")
+
+    trad_dir = Path(config.result_path) / "output" / set_name / "traditional"
+    if not trad_dir.is_dir():
+        raise FileNotFoundError(f"No traditional outputs found in {trad_dir}.")
+
+    names = sorted(hsi_set) if scene_names is None else scene_names
+    missing = sorted(set(names) - hsi_set.keys())
+    if missing:
+        raise FileNotFoundError(f"Missing HSI scenes in {hsi_dir}: {', '.join(missing)}")
+
+    trad_files = sorted(trad_dir.glob("*.tiff")) + sorted(trad_dir.glob("*.tif"))
+    if device_name == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(device_name)
+
+    rows = []
+    for name in names:
+        candidates = [p for p in trad_files if p.stem == name]
+        if not candidates:
+            candidates = [p for p in trad_files if f"_{name}_" in p.stem or f"_{name}+" in p.stem]
+        if len(candidates) != 1:
+            raise FileNotFoundError(
+                f"Expected 1 traditional TIFF matching '{name}' in {trad_dir}, found {len(candidates)}."
+            )
+        gt = dataset.spec_template.template_load(hsi_set[name]).to_tensor().to(torch.float32)
+        pred = dataset.spec_template.template_load(str(candidates[0])).to_tensor().to(torch.float32)
+        width = gt.shape[-1] if max_w is None else min(max_w, gt.shape[-1], pred.shape[-1])
+        pred = torch.clamp(pred[..., :width].to(device), 0, 1)
+        gt = gt[..., :width].to(device)
+        m = {k: float(v) for k, v in methods.IHRFramework.eval_single(pred, gt).items()}
+        rows.append(m)
+        print(f"{name}: PSNR {m['psnr']:.2f} dB, SSIM {m['ssim']:.4f}, SAM {m['sam']:.4f}")
+
+    avg_psnr = float(np.mean([r["psnr"] for r in rows]))
+    avg_ssim = float(np.mean([r["ssim"] for r in rows]))
+    print(f"Average ({len(rows)} scenes, width={max_w or 'full'}): PSNR {avg_psnr:.2f} dB, SSIM {avg_ssim:.4f}")
+
+
+def main():
+    base_common = argparse.ArgumentParser(add_help=False)
+    base_common.add_argument("--config", default="config.json", help="Experiment configuration JSON")
+    base_common.add_argument("--device", choices=("auto", "cpu", "cuda"), help="Compute device")
+
+    model_common = argparse.ArgumentParser(add_help=False, parents=[base_common])
+    model_common.add_argument(
+        "--model", choices=tuple(MODEL_SPECS.keys()), default="ihrut",
+        help="Model architecture to run (default: ihrut)",
+    )
+    model_common.add_argument(
+        "--stages", type=int, default=None,
+        help="Number of unfolding stages (defaults per model, e.g., 5 for ihrut, 7 for maun)",
+    )
+    model_common.add_argument("--gain", type=int, choices=range(1, 6), default=4)
+    model_common.add_argument(
+        "--calibration", type=Path, help="Path to calibrated degradation parameters"
+    )
+    model_common.add_argument(
+        "--checkpoint", help="Run directory name inside results/checkpoints"
+    )
+
+    parser = argparse.ArgumentParser(description="IHRUT interferometric hyperspectral reconstruction")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("demo", parents=[model_common], help="Reconstruct a generated scene")
+    train = commands.add_parser("train", parents=[model_common], help="Train on prepared HSI patches")
+    train.add_argument("--dataset", default="hsod-train", help="Name under train/HSI")
+    train.add_argument(
+        "--paired", action="store_true", help="Read precomputed training interferograms"
+    )
+    evaluate = commands.add_parser("eval", parents=[model_common], help="Evaluate a model")
+    evaluate.add_argument("--dataset", default="Houston", help="Name under test/HSI")
+    evaluate.add_argument("--scenes", nargs="+", help="HSI file stems to evaluate")
+    evaluate.add_argument(
+        "--online-simulation", action="store_true", help="Simulate test interferograms from HSI"
+    )
+    evaluate.add_argument(
+        "--save-output", action="store_true", help="Write reconstructed TIFFs and RGB previews"
+    )
+    calibrate = commands.add_parser(
+        "calibrate", parents=[base_common],
+        help="Fit physical degradation parameters from datasets/my_dataset2/calibration",
+    )
+    calibrate.add_argument("--mode", default="ZZ", help="Calibration mode prefix (default: ZZ)")
+    complexity = commands.add_parser(
+        "complexity", parents=[model_common],
+        help="Measure parameter count and thop MACs on a synthetic input",
+    )
+    complexity.add_argument("--height", type=int, default=256)
+    complexity.add_argument("--width", type=int, default=256)
+    eval_trad = commands.add_parser(
+        "eval-traditional", parents=[base_common],
+        help="Evaluate precomputed traditional TIFF outputs under results/output/<dataset>/traditional",
+    )
+    eval_trad.add_argument("--dataset", default="hsod-test1", help="Name under test/HSI")
+    eval_trad.add_argument("--scenes", nargs="+", help="HSI file stems to evaluate")
+    eval_trad.add_argument(
+        "--max-w", type=int, default=2048,
+        help="Number of detector columns to evaluate (default: 2048, matching Table 2)",
+    )
+    args = parser.parse_args()
+
+    try:
+        config = methods.Config(args.config)
+        if args.device is not None:
+            config.device = args.device
+        dataset = methods.MyDataset2(config)
+
+        if args.command == "calibrate":
+            run_calibrate(config, dataset, mode=args.mode)
+            return
+        if args.command == "eval-traditional":
+            run_eval_traditional(
+                config, dataset, args.dataset, scene_names=args.scenes,
+                max_w=args.max_w, device_name=config.device,
+            )
+            return
+
+        spec = MODEL_SPECS[args.model]
+        stages = spec["default_stages"] if args.stages is None else args.stages
+        if stages not in spec["valid_stages"]:
+            valid = ", ".join(str(s) for s in spec["valid_stages"])
+            parser.error(f"--stages must be one of [{valid}] for model '{args.model}'")
+
+        load_weights = spec["needs_checkpoint"]
+        checkpoint = args.checkpoint
+        if args.command == "eval" or args.command == "demo":
+            if load_weights:
+                checkpoint = checkpoint or CHECKPOINTS.get((args.model, stages))
+                if checkpoint is None:
+                    parser.error(
+                        f"--checkpoint is required for model '{args.model}' with {stages} stages"
+                    )
+            else:
+                checkpoint = checkpoint or f"ISR_{spec['model_type']}__0"
+        elif args.command == "complexity" and checkpoint is None:
+            checkpoint = f"ISR_{spec['model_type']}_{spec['prior_type']}_{stages}"
+
+        config.set_model_params(
+            model_type=spec["model_type"],
+            model_name=checkpoint,
+            loss_type=config.loss,
+            num_stages=stages,
+            sharing=spec["sharing"],
+            prior_type=spec["prior_type"],
+            prior_nc=spec.get("prior_nc", 128),
+            prior_nb=spec.get("prior_nb", 17),
+        )
+        degradation = methods.DegregationModel()
+        calibration = args.calibration or (
+            Path(config.result_path) / "calibration" / "ZZ_1733764060.pkl"
+        )
+        degradation.load(calibration)
+        if args.command == "demo":
+            run_demo(config, dataset, degradation, args.gain, load_weights=load_weights)
+        elif args.command == "complexity":
+            run_complexity(config, dataset, degradation, args.gain, args.height, args.width)
+        elif args.command == "train":
+            methods.train(
+                config, degradation, dataset, args.dataset, gains=[args.gain],
+                online_simulation=not args.paired,
+            )
+        else:
+            methods.test(
+                config, degradation, dataset, args.dataset, gains=[args.gain],
+                online_simulation=args.online_simulation, save_model_out=args.save_output,
+                scene_names=args.scenes, load_weights=load_weights,
+            )
+    except (FileNotFoundError, ValueError) as error:
+        parser.exit(1, f"IHRUT: {error}\n")
+
 
 if __name__ == "__main__":
-    # 运行准备
-    config_path = "./config.json"
-    config = methods.Config(config_path)
-    gains = [4]
-    my_dataset2 = methods.MyDataset2(config)
-    # inv = np.diff(my_dataset2.spec_template.channels)
-    # pass
-
-    # d1 = my_dataset2.spec_template.template_load(
-    #     "results/output/cali/ISR_INV0_DnCNN_0/20191027_120610_manual_120f_VNIR_ZZ_G4_DN3500.tiff"
-    # )
-    # d2 = my_dataset2.get_data(
-    #     "test",
-    #     "HSI",
-    #     "Houston",
-    #     "ZZ",
-    #     gain=gains[0],
-    #     name="Houston13-0-0",
-    # )
-
-    # utils.show_line(
-    #     my_dataset2.spec_template.channels,
-    #     [d2.data[:, 60, 63]],
-    #     "ooo",
-    #     True,
-    #     "./xibar6.png",
-    # )
-
-    # d1 = my_dataset2.spec_template.template_load(
-    #     "results/output/chikusei/ISR_INV_DnCNN_0/ZZ_G4_Chikusei-1-0.tiff"
-    # )
-    # d1.data = d1.data[:, :, 1000:1800]
-    # d2 = my_dataset2.get_data(
-    #     "test",
-    #     "HSI",
-    #     "chikusei",
-    #     "ZZ",
-    #     gain=gains[0],
-    #     name="Chikusei-1-0",
-    # )
-    # d2.data = d2.data[:, :, 1000:1800]
-
-    # d2 = my_dataset2.get_data(
-    #     "train",
-    #     "HSI",
-    #     "real",
-    #     "ZZ",
-    #     gain=gains[0],
-    #     name="10-1-0",
-    # )
-    # utils.show_line(
-    #     my_dataset2.spec_template.channels,
-    #     [d2.data[:, 60, 63]],
-    #     "ooo",
-    #     True,
-    #     "./xibar5.png",
-    # )
-
-    # utils.show_line(
-    #     my_dataset2.spec_template.channels,
-    #     [d1.data[:, 100, 350], d2.data[:, 100, 350]],
-    #     "ooo",
-    #     False,
-    #     "./xibar2.png",
-    # )
-    # t1 = utils.rmse(d1.to_tensor(), d2.to_tensor())
-    pass
-    # utils.show_line(
-    #     my_dataset2.spec_template.channels,
-    #     [d1.data[:, 60, 63], d2.data[:, 60, 63]],
-    #     "ooo",
-    #     False,
-    #     "./xibar2.png",
-    # )
-
-    # y, x = utils.LASISIntfImage.intf2bands_fft(d1.data, d1.channels)
-    # utils.show_line(x[21:], -y[21:, 60, 63], "111")
-
-    # HSOD_channels = np.linspace(400, 1000, num=200)
-    # chikusei_channels = np.linspace(363, 1018, num=128)
-    # WDC_channels = np.linspace(400, 2400, num=191)
-    # real_channels = np.linspace(450, 900, num=34)
-    # Houston_channels = np.linspace(364, 1046, num=144)
-
-    # 数据集预处理
-
-    # utils.visualize_HSIs(
-    #     "F:/dataset/357",
-    #     "F:/dataset/vis1_5",
-    #     utils.HSImage(
-    #         filename=None,
-    #         level=4095,
-    #         channels=HSOD_channels,
-    #         data=None,
-    #     ),
-    #     mat_key="dataset",
-    #     norm=True,
-    #     clean_rate=1.5,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "train",
-    #     "HSI",
-    #     "hsod-train",
-    #     HSOD_channels,
-    #     "dataset",
-    #     config.patch_size,
-    #     bias=0,
-    #     norm=True,
-    #     resize=0.5,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "train",
-    #     "HSI",
-    #     "real",
-    #     real_channels,
-    #     None,
-    #     config.patch_size,
-    #     bias=0,
-    #     norm=False,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "test",
-    #     "HSI",
-    #     "hsod-test",
-    #     HSOD_channels,
-    #     "dataset",
-    #     (config.patch_size[0], my_dataset2.W),
-    #     bias=0,
-    #     norm=True,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "train",
-    #     "HSI",
-    #     "chikusei",
-    #     chikusei_channels,
-    #     "chikusei",
-    #     (config.patch_size[0], my_dataset2.W),
-    #     bias=50,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "test",
-    #     "HSI",
-    #     "chikusei",
-    #     chikusei_channels,
-    #     "chikusei",
-    #     (config.patch_size[0], my_dataset2.W),
-    #     bias=50,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "test",
-    #     "HSI",
-    #     "WDC",
-    #     WDC_channels,
-    #     cut_size=(config.patch_size[0], my_dataset2.W),
-    #     bias=0,
-    #     norm=True,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "test",
-    #     "HSI",
-    #     "Houston",
-    #     Houston_channels,
-    #     cut_size=(config.patch_size[0], my_dataset2.W),
-    #     bias=0,
-    #     norm=True,
-    # )
-
-    # my_dataset2.cut_metadata(
-    #     "test",
-    #     "intf",
-    #     "qiao",
-    #     my_dataset2.intf_template.channels,
-    #     cut_size=(256, my_dataset2.W),
-    # )
-
-    # 这段是用来给cali数据集生成GT和GT的可视化结果的。此外，传统方法复原的数据也可以用这段代码生成可视化结果。
-    # spec_template0 = my_dataset2.spec_template.copy()
-    # # 1
-    # output_dir = os.path.join(my_dataset2.root, "test", "HSI", "cali")
-    # # 2
-    # # output_dir = "results/output/cali/traditional"
-    # for gain in gains:
-    #     for DN in my_dataset2.DN_code.keys():
-    #         if DN == 0:
-    #             spec_ref = np.zeros((70, 120, 2048))
-    #         else:
-    #             spec_ref = my_dataset2.get_data(
-    #                 "calibration",
-    #                 "HSI",
-    #                 "absolute",
-    #                 "ZZ",
-    #                 gain=gain,
-    #                 DN=DN,
-    #             ).data
-    #             # 1
-    #             spec_ref = np.zeros_like(spec_ref) + np.median(
-    #                 spec_ref, axis=(1, 2), keepdims=True
-    #             )
-    #             # spec_ref = np.zeros_like(spec_ref) + np.mean(
-    #             #     spec_ref, axis=(1, 2), keepdims=True
-    #             # ) * np.mean(spec_ref, axis=(0, 1), keepdims=True) / np.mean(spec_ref)
-    #             # 2
-    #             pass
-
-    #         spec_template0.data = spec_ref
-    #         spec_template0.filename = os.path.join(
-    #             output_dir,
-    #             my_dataset2.DN_code[DN] + utils.ImagePostfix.TIFF.value,
-    #         )
-    #         spec_template0.visualize_RGB(
-    #             False,
-    #             os.path.join(
-    #                 output_dir,
-    #                 my_dataset2.DN_code[DN] + utils.ImagePostfix.PNG.value,
-    #             ),
-    #         )
-    #         spec_template0.save()
-
-    # # 建模、标定、初步验证
-    degregation_model = methods.DegregationModel()
-    # degregation_model.calibration(config, my_dataset2, mode="ZZ")
-
-    # # 读取标定参数
-    degregation_model.load(
-        os.path.join(config.result_path, "calibration", "ZZ_1733764060.pkl")
-    )
-    # degregation_model.validation(my_dataset2, mode="ZZ")
-
-    # # 制作仿真测试数据、进一步验证
-    # degregation_model.simulation_dataset(my_dataset2, "test", "chikusei", gains=gains)
-    # degregation_model.simulation_dataset(my_dataset2, "test", "hsod-test", gains=gains)
-    # degregation_model.simulation_dataset(
-    #     my_dataset2, "train", "hsod-train-a4-standard", gains=gains, rand_offset=True
-    # )
-    # degregation_model.simulation_dataset(
-    #     my_dataset2, "train", "real", gains=gains, rand_offset=True
-    # )
-    # degregation_model.simulation_dataset(my_dataset2, "test", "Houston", gains=gains)
-
-    # 传统方法的可视化和指标计算
-    # trad = "hsod-test1"
-    # trad_path = "results/output/%s/traditional" % (trad)
-    # utils.visualize_HSIs(trad_path, trad_path, my_dataset2.spec_template)
-    # trad_paths = os.listdir(trad_path)
-    # for p in trad_paths:
-    #     full_p = os.path.join(trad_path, p)  # 获得完整路径
-    #     _, p_text, p_postfix = utils.cut_path(p)
-    #     _, _, p_text = my_dataset2.cut_special_path(p_text, p_postfix)
-    #     if p_postfix in [
-    #         utils.ImagePostfix.JPG.value,
-    #         utils.ImagePostfix.PNG.value,
-    #     ]:
-    #         continue
-    #     # mode, gain, DN_or_name = my_dataset2.cut_special_path(p_text, p_postfix)
-    #     DN_or_name = p_text
-    #     src = my_dataset2.spec_template.template_load(full_p)
-    #     src = src.to_tensor()
-    #     spec_ref = my_dataset2.get_data(
-    #         "test",
-    #         "HSI",
-    #         trad,
-    #         None,
-    #         name=DN_or_name,
-    #     )
-    #     spec_ref = spec_ref.to_tensor()
-    #     result = methods.IHRFramework.eval_single(src, spec_ref)
-    #     print(full_p)
-    #     print(result)
-
-    # # 仿真数据训练 仿真数据测试 真实数据测试
-    # 测试FFT和INV
-    # config.set_model_params(model_type="FFT", num_stages=0)
-    # model = methods.IHRFramework(
-    #     config, my_dataset2.intf_template, my_dataset2.spec_template
-    # )
-    # test_set = methods.generate_loader(
-    #     config, False, False, False, degregation_model, my_dataset2, "cali", gains
-    # )
-    # test_set = methods.generate_loader(
-    #     config, True, False, True, degregation_model, my_dataset2, "hsod-train", gains
-    # )[0]
-
-    # metrix, details = model.evaluate(config, test_set, True, False)
-
-    # print(metrix)
-    # print(details)
-
-    # 测试其他模型
-    # config.set_model_params(model_type="FFT", num_stages=1)
-    # config.set_model_params(
-    #     model_type="FFT",
-    #     prior_type="ResUNet",
-    #     num_stages=1,
-    #     prior_nc=[64, 128, 256, 512],
-    #     prior_nb=4,
-    # # )
-    # config.set_model_params(
-    #     model_type="GAPNet",
-    #     prior_type="",
-    # )
-    # methods.train(
-    #     config, degregation_model, my_dataset2, "hsod-train", True, False, gains, True
-    # )
-
-    # config.set_model_params(model_type="INV", num_stages=1)
-    # config.set_model_params(
-    #     model_type="INV",
-    #     prior_type="ResUNet",
-    #     num_stages=1,
-    #     prior_nc=[64, 128, 256, 512],
-    #     prior_nb=4,
-    # )
-    # methods.train(
-    #     config, degregation_model, my_dataset2, "hsod-train", True, False, gains, True
-    # )
-    # methods.train(
-    #     config, degregation_model, my_dataset2, "hsod-train", True, True, gains, True
-    # )
-
-    # config.set_model_params(
-    #     model_type="FFT", prior_type="SERT", num_stages=1, sharing=True
-    # )
-    # config.set_model_params(
-    #     model_type="MAUN", prior_type="4.17", num_stages=3, sharing=False
-    # )
-
-    # config.set_model_params(
-    #     model_type="IHRUT",
-    #     prior_type="rbt2-2",
-    #     model_name="ISR_IHRUT_rbt2-2_5_hsod-train_1747124085_hsod-train_1747156779",
-    #     num_stages=5,
-    #     sharing=False,
-    # )
-    # #
-    # methods.train(
-    #     config, degregation_model, my_dataset2, "hsod-train", True, False, gains, False
-    # )
-    # config.set_model_params(
-    #     model_type="IHRUT",
-    #     prior_type="deg_ab4-standard_5",
-    #     model_name="ISR_IHRUT_deg_ab4-standard_5_hsod-train-a4-standard_1747118974",
-    #     num_stages=5,
-    #     sharing=False,
-    # )
-    # #
-    # methods.train(
-    #     config, degregation_model, my_dataset2, "hsod-train-a4-standard", True, False, gains, False
-    # )
-
-    config.set_model_params(
-        model_type="IHRUT",
-        prior_type="rbtF2_in",
-        model_name="ISR_IHRUT_4.24_5_hsod-train_1740034733",
-        num_stages=5,
-        sharing=False,
-    )
-    # methods.test(config, degregation_model, my_dataset2, "chikusei", gains, False, True)
-    # methods.test(config, degregation_model, my_dataset2, "cali", gains, False, True)
-    # pass
-
-    # config.set_model_params(
-    #     model_type="FFT",
-    #     prior_type="SERT",
-    #     model_name="ISR_FFT_SERT_1_hsod-train_1736777233",
-    #     num_stages=1,
-    #     sharing=False,
-    # )
-    # methods.test(
-    #     config, degregation_model, my_dataset2, "hsod-test1", gains, False, False
-    # )
-    # methods.test(
-    #     config, degregation_model, my_dataset2, "chikusei", gains, False, False
-    # )
-    # methods.test(config, degregation_model, my_dataset2, "cali", gains, False, True)
-    methods.test(config, degregation_model, my_dataset2, "Houston", gains, False, True)
-    # methods.test(config, degregation_model, my_dataset2, "qiao", gains, False, True)
-    # methods.complexity(
-    #     config, degregation_model, my_dataset2, "hsod-debug", True, False, gains
-    # )
-    # pass
+    main()

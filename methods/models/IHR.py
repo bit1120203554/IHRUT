@@ -1,22 +1,12 @@
-import math
-import numpy as np
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.transforms import Resize, InterpolationMode
-from einops import rearrange
-from einops.layers.torch import Rearrange, Reduce
-from timm.models.layers import trunc_normal_
 
 from .network_dncnn import DnCNN
 from .network_unet import UNetRes
-from .restormer_arch import LayerNorm
 from .restormer_arch import Restormer
 from .network_scunet import SCUNet
-from .qrnn import get_qrnn3d
 from .SST import SST
 from .sert import SERT
-from .TDSAT import TDSAT
 
 
 class IHR(nn.Module):
@@ -70,13 +60,6 @@ class IHR(nn.Module):
                 in_nc=out_channels,
                 config=[2, 2, 2, 2, 2, 2, 2],
                 input_resolution=256,
-            )
-        elif prior_type == "TDSAT":
-            self.prior_block = TDSAT(
-                in_channels=batch_size,
-                channels=16,
-                num_half_layer=5,
-                sample_idx=[1, 3],
             )
 
     def forward(self, y, appendix):

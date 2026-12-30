@@ -1,5 +1,3 @@
-from tkinter import W
-from turtle import forward
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -7,7 +5,7 @@ from pdb import set_trace as stx
 import numbers
 from einops import rearrange
 import numpy as np
-from timm.models.layers import DropPath, to_2tuple, trunc_normal_
+from timm.layers import DropPath, to_2tuple, trunc_normal_
 
 
 def window_partition(x, window_size):

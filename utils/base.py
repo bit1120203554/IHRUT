@@ -45,10 +45,11 @@ class Config:
         with open(config_path, "r") as f:
             self.dict = json.load(f)
         self.data_path = self.dict["path"]["data"]
-        self.dataset_path = self.dict["path"]["data"] + self.dict["path"]["dataset"]
+        self.dataset_path = os.path.join(self.data_path, self.dict["path"]["dataset"])
         self.result_path = self.dict["path"]["result"]
 
         self.gpu = self.dict["gpu"]
+        self.device = self.dict.get("device", "auto")
         self.seed = self.dict["seed"]
         self.patch_size = (self.dict["patch"]["H"], self.dict["patch"]["W"])
 

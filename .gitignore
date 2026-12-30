@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+/.venv/
+/.idea/
+/datasets/my_dataset2/*
+!/datasets/my_dataset2/info.json
+/results/calibration/*
+!/results/calibration/ZZ_1733764060.pkl
+/results/checkpoints/*
+!/results/checkpoints/ISR_IHRUT_4.24_5_hsod-train_1740034733/
+!/results/checkpoints/ISR_IHRUT_4.24_7_hsod-train_1740139801_hsod-train_1740363592/
+/results/output/

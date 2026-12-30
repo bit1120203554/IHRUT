@@ -1,3 +1,4 @@
+import math
 import numpy as np
 import torch
 import os
@@ -8,10 +9,7 @@ import torch.nn as nn
 import torch.optim as optim
 import time
 from tqdm import tqdm
-from warmup_scheduler import GradualWarmupScheduler
 import copy
-from fvcore.nn import FlopCountAnalysis
-from thop import profile
 
 from . import base
 from . import data_utils
@@ -28,10 +26,13 @@ def env(config: base.Config):
     gpus = ",".join([str(i) for i in config.gpu])
     os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     os.environ["CUDA_VISIBLE_DEVICES"] = gpus
-    print(os.environ["CUDA_VISIBLE_DEVICES"])
-    device = torch.device("cuda")
+    device = config.device
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA is unavailable. Check the PyTorch build, driver, and configured GPU IDs.")
     base.set_seeds(config)
-    return device
+    return torch.device(device)
 
 
 def check_gpu_mem(device):
@@ -174,6 +175,8 @@ class Framework(nn.Module):
         resume=True,  # 继续训练的checkpoint名
         save_model_out=False,
     ):
+        if config.epochs < 1 or config.init_lr <= 0 or config.eval_after_every < 1:
+            raise ValueError("Training requires positive epochs, initial LR, and evaluation interval.")
         # prerparation
         # if not resume:
         #     self.model_name = self.model_type
@@ -190,6 +193,7 @@ class Framework(nn.Module):
         logger = log_utils.logging.getLogger(model_name)
         logger.info("train-%s" % (model_name))
 
+        self.to(self.device)
         # optimizer
         optimizer = torch.optim.Adam(
             self.model.parameters(), lr=config.init_lr, betas=config.betas
@@ -197,19 +201,19 @@ class Framework(nn.Module):
 
         # scheduler
         start_epoch = 0
-        warmup_epochs = 3
-        scheduler_cosine = optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, config.epochs - warmup_epochs, eta_min=1e-6
-        )
-        scheduler = GradualWarmupScheduler(
-            optimizer,
-            multiplier=1,
-            total_epoch=warmup_epochs,
-            after_scheduler=scheduler_cosine,
-        )
+        warmup_epochs = min(3, max(0, config.epochs - 1))
+        cosine_epochs = config.epochs - warmup_epochs
+        min_lr_scale = min(1e-6 / config.init_lr, 1.0)
+
+        def lr_scale(completed_epochs):
+            if completed_epochs < warmup_epochs:
+                return completed_epochs / warmup_epochs
+            progress = min((completed_epochs - warmup_epochs) / cosine_epochs, 1.0)
+            return min_lr_scale + (1 - min_lr_scale) * (1 + math.cos(math.pi * progress)) / 2
+
+        scheduler = optim.lr_scheduler.LambdaLR(optimizer, lr_scale)
 
         # resume & model & loss
-        self.to(self.device)
         if resume:
             logger.info("resume training")
             resume_path = os.path.join(config.result_path, "checkpoints", resume_name)
@@ -228,6 +232,8 @@ class Framework(nn.Module):
             num_workers=config.train_workers,
             drop_last=True,
         )
+        if len(train_loader) == 0:
+            raise ValueError("The training split has fewer samples than the configured batch size.")
 
         # run
         start_epoch += 1
@@ -242,7 +248,7 @@ class Framework(nn.Module):
             base.TimeCheck.init()
             epoch_loss = 0
             self.model = self.model.train()
-            opt_lr = scheduler.get_last_lr()
+            opt_lr = [group["lr"] for group in optimizer.param_groups]
             logger.info(
                 "##==========={}-training, Epoch: {}, lr: {} =============##".format(
                     "fp32", epoch, opt_lr
@@ -258,9 +264,10 @@ class Framework(nn.Module):
                 optimizer.step()
                 epoch_loss += loss.item()
             loss_list.append(epoch_loss)
+            scheduler.step()
 
             # evaluate
-            if epoch != 0 and epoch % config.eval_after_every == 0:
+            if epoch % config.eval_after_every == 0 or epoch == config.epochs:
                 metrix, details = self.evaluate(
                     config,
                     val_set,
@@ -275,19 +282,19 @@ class Framework(nn.Module):
 
             # end
             t = base.TimeCheck.check()
-            scheduler.step()
             logger.info(
                 "===> Epoch {} Complete: Lr {:.6f} Avg. Loss: {:.6f} time: {:.2f}".format(
-                    epoch, scheduler.get_lr()[0], epoch_loss / config.batch_size, (t)
+                    epoch, opt_lr[0], epoch_loss / len(train_loader), t
                 )
             )
-        data_utils.show_line(
-            np.arange(epoch),
-            np.array(loss_list),
-            title="loss",
-            vis=False,
-            save_path=os.path.join(model_path, "loss.png"),
-        )
+        if loss_list:
+            data_utils.show_line(
+                np.arange(start_epoch, start_epoch + len(loss_list)),
+                np.array(loss_list),
+                title="loss",
+                vis=False,
+                save_path=os.path.join(model_path, "loss.png"),
+            )
         return loss_list
 
     # test
@@ -296,11 +303,14 @@ class Framework(nn.Module):
         config: base.Config,
         test_set: ImgSet,
         save_model_out=False,
+        load_weights=True,
     ):
         # prerparation
         model_name = self.model_name
         model_path = os.path.join(config.result_path, "checkpoints", model_name)
-        log_path = os.path.join(model_path, "log.log")
+        output_path = os.path.join(config.result_path, "output", test_set.name, model_name)
+        base.mkdir(output_path)
+        log_path = os.path.join(output_path, "log.log")
 
         # logger
         log_utils.logger_info(model_name, log_path)
@@ -309,9 +319,10 @@ class Framework(nn.Module):
 
         # resume
         logger.info("start_testing")
-        self.model, _, _, start_epoch = load_checkpoint(
-            model_path, self.model, latest=True
-        )
+        if load_weights:
+            self.model, _, _, start_epoch = load_checkpoint(
+                model_path, self.model, latest=True
+            )
 
         # model
         self.model.to(self.device)
@@ -378,14 +389,17 @@ class Framework(nn.Module):
                     metrix[key].append(metrixes[k][key])
 
             for key, value in metrix.items():
-                metrix[key] = np.mean(np.array(value), axis=0)
+                metrix[key] = float(np.mean(value))
         return metrix, metrixes
 
     def complexity(self, config: base.Config, inputs):
+        from thop import profile
+
         self.model.to(self.device)
         # prerparation
         model_name = self.model_name
         model_path = os.path.join(config.result_path, "checkpoints", model_name)
+        base.mkdir(model_path)
         log_path = os.path.join(model_path, "log.log")
 
         # logger
@@ -438,13 +452,23 @@ def load_checkpoint(dir, model, optimizer=None, scheduler=None, epoch=0, latest=
             model_in_path = os.path.join(dir, "model_latest.pth")
         else:
             model_in_path = os.path.join(dir, "model_epoch_{}.pth".format(epoch))
-        checkpoint = torch.load(model_in_path)
+        # Legacy checkpoints include the warm-up scheduler's nested Python objects.
+        checkpoint = torch.load(model_in_path, map_location="cpu", weights_only=False)
         model.load_state_dict(checkpoint["model"])
         if optimizer is not None:
             optimizer.load_state_dict(checkpoint["optimizer"])
-        if scheduler is not None:
-            scheduler.load_state_dict(checkpoint["scheduler"])
         epoch = checkpoint["epoch"]
+        if scheduler is not None:
+            scheduler_state = checkpoint["scheduler"]
+            if "after_scheduler" in scheduler_state:
+                # Reconstruct the learning rate at the saved epoch of a legacy run.
+                scheduler.last_epoch = epoch
+                for group, base_lr, scale in zip(
+                    scheduler.optimizer.param_groups, scheduler.base_lrs, scheduler.lr_lambdas
+                ):
+                    group["lr"] = base_lr * scale(epoch)
+            else:
+                scheduler.load_state_dict(scheduler_state)
         return model, optimizer, scheduler, epoch
 
 

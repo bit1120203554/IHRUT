@@ -72,6 +72,7 @@ class DegregationModel:
             "calibration",
             mode + "_" + str(round(time.time())) + ".pkl",
         )
+        utils.mkdir(os.path.dirname(save_path))
         self.save(save_path)
         # self.validation( dataset, mode)
 
